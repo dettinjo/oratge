@@ -1,4 +1,4 @@
-"""Settings from environment variables (Coolify / Infisical)."""
+"""Settings from environment variables (Komodo / Dopbase)."""
 import os
 from dataclasses import dataclass, field
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds Oratge.app + Oratge.dmg on a Mac (needs Xcode and Flutter 3.47.x).
-# Token: ORATGE_TOKEN env var, or fetched with infisical-get if that's available.
+# Token: ORATGE_TOKEN env var, or fetched with secret-get if that's available.
 #   ORATGE_TOKEN=… ./tool/build_macos.sh          → app/Oratge.dmg (universal: Apple silicon + Intel)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -8,8 +8,8 @@ cd "$(dirname "$0")/.."
 command -v flutter >/dev/null || { echo "Install Flutter: https://docs.flutter.dev/get-started/install/macos" >&2; exit 1; }
 xcodebuild -version >/dev/null 2>&1 || { echo "Install Xcode from the App Store, then: sudo xcodebuild -runFirstLaunch" >&2; exit 1; }
 API=${ORATGE_API:-http://100.96.0.121:8199}
-TOKEN=${ORATGE_TOKEN:-$(command -v infisical-get >/dev/null && infisical-get ORATGE_API_TOKEN || true)}
-[[ -n "$TOKEN" ]] || { echo "Set ORATGE_TOKEN (Infisical: ORATGE_API_TOKEN)." >&2; exit 1; }
+TOKEN=${ORATGE_TOKEN:-$(command -v secret-get >/dev/null && secret-get oratge/ORATGE_API_TOKEN || true)}
+[[ -n "$TOKEN" ]] || { echo "Set ORATGE_TOKEN (Dopbase: oratge/ORATGE_API_TOKEN)." >&2; exit 1; }
 VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: //')
 flutter pub get
 flutter build macos --release --build-name="${VERSION%%+*}" --build-number="${VERSION##*+}" \
