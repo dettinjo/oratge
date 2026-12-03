@@ -18,7 +18,7 @@
  │   ├─ scoring engine (activities)             │        │ home_widget (native)    │
  │   ├─ alert evaluator ─► push (FCM → APNs)    │        └─────────────────────────┘
  │   └─ Postgres (+ TimescaleDB optional)       │
- │  key from Infisical: METEOCAT_API_KEY        │
+ │  key from Dopbase: METEOCAT_API_KEY          │
  └──────────────────────────────────────────────┘
 ```
 
@@ -85,7 +85,7 @@ the paid professional plan, or more Open-Meteo for anything not official.
 | HTTP | httpx + tenacity retries | |
 | Analysis | numpy / pandas for stats, percentiles, climatology | |
 | Push | **Firebase Cloud Messaging** (one API for Android and iOS; iOS requires APNs anyway). ntfy as an Android-only fallback for personal use | iOS background fetch is unreliable, so alerts must be server-pushed |
-| Deploy | Docker → Coolify, secrets from Infisical, public HTTPS via Coolify proxy, app token auth | same pattern as other homelab apps |
+| Deploy | Docker → Komodo, secrets from Dopbase, public HTTPS via Caddy/Cloudflare, app token auth | same pattern as other homelab apps |
 | Tests | pytest + recorded Meteocat JSON fixtures (VCR) | quota-free testing |
 
 The backend exposes **its own small, app-shaped API**, not a Meteocat mirror:
