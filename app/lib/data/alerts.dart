@@ -13,6 +13,7 @@ import 'activities.dart';
 import 'notify_settings.dart';
 import 'profile.dart';
 import 'repository.dart';
+import 'update.dart';
 
 /// One notification to show.
 class AlertNote {
@@ -321,8 +322,12 @@ Future<int> checkAlerts(SharedPreferences prefs, {http.Client? client, FlutterLo
 @pragma('vm:entry-point')
 void alertsDispatcher() {
   Workmanager().executeTask((task, input) async {
+    final prefs = await SharedPreferences.getInstance();
     try {
-      await checkAlerts(await SharedPreferences.getInstance());
+      await checkAlerts(prefs);
+    } catch (_) {}
+    try {
+      await checkUpdateAndNotify(prefs, pluginProvider: AlertService.plugin);
     } catch (_) {}
     return true;
   });
@@ -362,7 +367,7 @@ class AlertService {
 
   bool get _wanted {
     final cfg = NotifySettings.fromJson(app.profile['notify']);
-    return cfg.on && (app.activities.any((a) => a.notify) || cfg.warnings != 'off' || cfg.morning);
+    return cfg.on && (app.activities.any((a) => a.notify) || cfg.warnings != 'off' || cfg.morning || cfg.updates);
   }
 
   Future<void> start() async {

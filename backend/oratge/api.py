@@ -3,14 +3,19 @@
 Planner/summary requests may carry the user's ranges as query parameters; they are used for the
 rating and never stored.
 """
+import hashlib
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
+import pathlib
+import re
+import tempfile
 import time
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 
 import os
 
@@ -24,9 +29,19 @@ from .spots import HOME, SPORT_SPOT, SPOTS
 from .store import Store
 
 logging.basicConfig(level=logging.INFO)
-app = FastAPI(title='Oratge', version='0.1.0')
+app = FastAPI(title='Oratge', version='0.2.0')
+
+
+class _GZipSkipApp(GZipMiddleware):
+    async def __call__(self, scope, receive, send):
+        if scope['type'] == 'http' and scope.get('path', '').startswith('/app/'):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
 # Read-only API protected by a bearer token; the web build may run on another origin.
-app.add_middleware(GZipMiddleware, minimum_size=2000)
+app.add_middleware(_GZipSkipApp, minimum_size=2000)
 app.add_middleware(CORSMiddleware, allow_origins=['*'], allow_methods=['GET', 'PUT', 'POST'], allow_headers=['Authorization', 'Content-Type'])
 _store = Store(settings.db_path)
 _sources = Sources(_store)
@@ -67,6 +82,10 @@ def builder(request: Request) -> Builder:
 
 @app.on_event('startup')
 def _archive():
+    try:
+        os.makedirs(settings.app_dir, exist_ok=True)
+    except OSError as e:
+        logging.warning('could not create app_dir %s: %s', settings.app_dir, e)
     if os.environ.get('ORATGE_ARCHIVE', '1') == '1':
         start_scheduler(lambda: Builder(_sources))
 
@@ -263,3 +282,142 @@ async def sync_put(request: Request):
         raise HTTPException(507, 'too many synced keys')
     changed = _store.sync_merge(clean)
     return {'fields': _store.sync_all(), 'changed': changed, 'now': time.time() * 1000}
+
+
+# ── Installable app builds (Android APK, macOS DMG) ──
+APP_BUILDS = {
+    'android': ('oratge-android', '.apk', 'Android', 'application/vnd.android.package-archive'),
+    'macos': ('oratge-macos', '.dmg', 'macOS', 'application/x-apple-diskimage'),
+}
+APP_FILES = {base + ext for base, ext, _, _ in APP_BUILDS.values()} | {
+    f'{base}.json' for base, _, _, _ in APP_BUILDS.values()
+}
+APP_VERSION_RE = re.compile(r'^[0-9]+(\.[0-9]+){1,3}$')
+APP_MAX_BYTES = 200 * 1024 * 1024
+
+
+def _read_app_meta(app_dir: pathlib.Path, base: str) -> dict | None:
+    try:
+        data = json.loads((app_dir / f'{base}.json').read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+@app.get('/app/latest')
+def app_latest(platform: str = 'android'):
+    if platform not in APP_BUILDS:
+        return JSONResponse({'ok': False}, status_code=404)
+    base, ext, label, _ = APP_BUILDS[platform]
+    app_dir = pathlib.Path(settings.app_dir)
+    bin_path = app_dir / f'{base}{ext}'
+    meta = _read_app_meta(app_dir, base)
+    if not meta or not bin_path.is_file():
+        return JSONResponse({'ok': False}, status_code=404)
+    ver = str(meta.get('versionName') or '')
+    try:
+        code = int(meta.get('versionCode') or 0)
+    except (TypeError, ValueError):
+        code = 0
+    if not ver or code <= 0:
+        return JSONResponse({'ok': False}, status_code=404)
+    return {
+        'ok': True,
+        'platform': platform,
+        'version': ver,
+        'code': code,
+        'url': f'/app/{base}{ext}',
+        'file': f'Oratge-{label}-{ver}{ext}',
+        'built': meta.get('built', ''),
+        'notes': meta.get('notes', ''),
+        'size': bin_path.stat().st_size,
+        'sha256': meta.get('sha256', ''),
+    }
+
+
+@app.get('/app/{filename:path}')
+def app_download(filename: str):
+    if filename not in APP_FILES:
+        return JSONResponse({'ok': False}, status_code=404)
+    path = pathlib.Path(settings.app_dir) / filename
+    if not path.is_file():
+        return JSONResponse({'ok': False}, status_code=404)
+    if filename.endswith('.json'):
+        return FileResponse(path, media_type='application/json')
+    base, ext, label, media_type = next(b for b in APP_BUILDS.values() if b[0] + b[1] == filename)
+    meta = _read_app_meta(path.parent, base) or {}
+    ver = re.sub(r'[^0-9A-Za-z.+-]', '', str(meta.get('versionName') or ''))[:20]
+    fn = f'Oratge-{label}-{ver}{ext}' if ver else f'Oratge-{label}{ext}'
+    return FileResponse(path, media_type=media_type, headers={'Content-Disposition': f'attachment; filename="{fn}"'})
+
+
+@app.put('/v1/app/publish', dependencies=[Depends(sync_auth)])
+async def app_publish(request: Request, platform: str, versionName: str, versionCode: int, notes: str = ''):
+    if platform not in APP_BUILDS:
+        raise HTTPException(400, 'unknown platform')
+    if not APP_VERSION_RE.fullmatch(versionName):
+        raise HTTPException(422, 'invalid versionName')
+    if versionCode <= 0:
+        raise HTTPException(422, 'versionCode must be > 0')
+    cl = request.headers.get('content-length')
+    if cl is not None:
+        try:
+            if int(cl) > APP_MAX_BYTES:
+                raise HTTPException(413, 'file too large')
+        except ValueError:
+            pass
+
+    base, ext, label, _ = APP_BUILDS[platform]
+    app_dir = pathlib.Path(settings.app_dir)
+    app_dir.mkdir(parents=True, exist_ok=True)
+
+    hasher = hashlib.sha256()
+    total = 0
+    tmp_bin_name = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=app_dir, prefix=f'.{base}.', suffix='.tmp', delete=False) as tf:
+            tmp_bin_name = tf.name
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > APP_MAX_BYTES:
+                    raise HTTPException(413, 'file too large')
+                hasher.update(chunk)
+                tf.write(chunk)
+        if total == 0:
+            raise HTTPException(400, 'empty body')
+        os.replace(tmp_bin_name, app_dir / f'{base}{ext}')
+        tmp_bin_name = None
+    finally:
+        if tmp_bin_name and os.path.exists(tmp_bin_name):
+            os.unlink(tmp_bin_name)
+
+    meta = {
+        'versionName': versionName,
+        'versionCode': versionCode,
+        'sha256': hasher.hexdigest(),
+        'built': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+        'notes': notes.strip()[:500],
+    }
+    tmp_json_name = None
+    try:
+        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=app_dir, prefix=f'.{base}.', suffix='.json.tmp', delete=False) as jf:
+            tmp_json_name = jf.name
+            json.dump(meta, jf)
+        os.replace(tmp_json_name, app_dir / f'{base}.json')
+        tmp_json_name = None
+    finally:
+        if tmp_json_name and os.path.exists(tmp_json_name):
+            os.unlink(tmp_json_name)
+
+    return {
+        'ok': True,
+        'platform': platform,
+        'version': versionName,
+        'code': versionCode,
+        'url': f'/app/{base}{ext}',
+        'file': f'Oratge-{label}-{versionName}{ext}',
+        'built': meta['built'],
+        'notes': meta['notes'],
+        'size': total,
+        'sha256': meta['sha256'],
+    }

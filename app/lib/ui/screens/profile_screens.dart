@@ -4,9 +4,11 @@ import 'package:go_router/go_router.dart';
 import '../../data/notify_settings.dart';
 import '../../data/profile.dart';
 import '../../data/sync.dart';
+import '../../data/update.dart';
 import '../../theme/oratge_tokens.dart';
 import '../components/basics.dart';
 import '../components/rows_cards.dart';
+import '../components/update_banner.dart';
 import 'common.dart';
 
 /// Light / Dark / System switch (persisted).
@@ -88,6 +90,7 @@ class ProfileScreen extends StatelessWidget {
       subtitle: '${app.profile['home']}',
       showProfile: false,
       children: [
+        const UpdateBanner(),
         OgCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -178,6 +181,10 @@ class ProfileScreen extends StatelessWidget {
             const OgSectionLabel('Sync and server'),
             const SyncCard(),
           ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: Text('Version $appVersion ($appBuild)', style: OgText.src.copyWith(color: c.text3)),
         ),
       ],
     );

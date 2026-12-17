@@ -13,7 +13,8 @@ TOKEN=${ORATGE_TOKEN:-$(command -v secret-get >/dev/null && secret-get oratge/OR
 VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: //')
 flutter pub get
 flutter build macos --release --build-name="${VERSION%%+*}" --build-number="${VERSION##*+}" \
-  --dart-define=ORATGE_API="$API" --dart-define=ORATGE_TOKEN="$TOKEN"
+  --dart-define=ORATGE_API="$API" --dart-define=ORATGE_TOKEN="$TOKEN" \
+  --dart-define=ORATGE_VERSION="${VERSION%%+*}" --dart-define=ORATGE_BUILD="${VERSION##*+}"
 APP=build/macos/Build/Products/Release/Oratge.app
 rm -rf dmg Oratge.dmg && mkdir dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
 hdiutil create -volname Oratge -srcfolder dmg -ov -format UDZO Oratge.dmg >/dev/null && rm -rf dmg

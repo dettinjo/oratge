@@ -8,6 +8,7 @@ import 'models.dart';
 import 'repository.dart';
 import 'sync.dart';
 import 'units.dart';
+import 'update.dart';
 
 /// Field kinds used by the setup flow.
 enum FieldKind { text, number, choice, multi, toggle, range }
@@ -299,7 +300,8 @@ const buildToken = String.fromEnvironment('ORATGE_TOKEN');
 /// App-wide state: theme, profile, setup progress, favourite places, data source. Persisted locally,
 /// and with sync on, shared across devices through the backend (see [SyncService]).
 class AppState extends ChangeNotifier implements Syncable {
-  AppState(this._prefs, {ForecastRepository? repository}) : repository = repository ?? SampleRepository() {
+  AppState(this._prefs, {ForecastRepository? repository, UpdateService? updates})
+      : repository = repository ?? SampleRepository() {
     final raw = _prefs?.getString('profile');
     profile = {...defaultProfile, if (raw != null) ...(jsonDecode(raw) as Map<String, dynamic>)};
     currentUnits = Units.of(profile);
@@ -316,11 +318,13 @@ class AppState extends ChangeNotifier implements Syncable {
       for (final e in (jsonDecode(_prefs?.getString('sync:stamps') ?? '{}') as Map<String, dynamic>).entries)
         e.key: (e.value as num).toInt(),
     };
+    this.updates = updates ?? UpdateService(baseUrl: () => serverUrl, profile: () => profile, prefs: _prefs);
   }
 
   final SharedPreferences? _prefs;
   SharedPreferences? get prefs => _prefs;
   ForecastRepository repository;
+  late final UpdateService updates;
 
   /// Live / saved / sample, plus a version bumped by background refreshes.
   final DataStatus status = DataStatus();

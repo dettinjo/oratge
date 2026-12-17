@@ -39,7 +39,8 @@ jobs:
           VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: //')
           flutter build macos --release \
             --build-name="${VERSION%%+*}" --build-number="${{ github.run_number }}" \
-            --dart-define=ORATGE_API="$ORATGE_API" --dart-define=ORATGE_TOKEN="$ORATGE_TOKEN"
+            --dart-define=ORATGE_API="$ORATGE_API" --dart-define=ORATGE_TOKEN="$ORATGE_TOKEN" \
+            --dart-define=ORATGE_VERSION="${VERSION%%+*}" --dart-define=ORATGE_BUILD="${VERSION##*+}"
 
       - name: Package DMG
         run: |

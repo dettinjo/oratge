@@ -62,5 +62,10 @@ ORATGE_TOKEN=… METEOCAT_API_KEY=… uvicorn oratge.api:app --port 8000
 ```
 Without `METEOCAT_API_KEY` the backend runs on Open-Meteo alone.
 
+## Updates
+Android builds are served straight from the backend (`/data/app/`), with no Play Store required:
+- **Publish a build**: bump `version:` in `app/pubspec.yaml` (e.g. `0.16.0+16`) and run `./app/tool/publish_apk.sh "Optional release notes"`. It builds the release APK with `ORATGE_VERSION`/`ORATGE_BUILD` baked in and uploads it to `PUT /v1/app/publish` (protected by `ORATGE_TOKEN`).
+- **How the app checks**: on launch, on returning to the foreground (at most every 6 hours), and in the hourly Android background task (WorkManager), the app checks `GET /app/latest?platform=android`. When `code` is higher than its built-in `ORATGE_BUILD`, it sends one local notification per version (controlled by Profile → Notifications → App updates, exempt from quiet hours and daily cap) and shows an update banner on Today and Profile that opens the APK download in the browser.
+
 ## Data sources
 Forecasts from [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Station readings, warnings and lightning from the Servei Meteorològic de Catalunya (SMC / Meteocat). Rain radar from [RainViewer](https://www.rainviewer.com/). Map tiles © OpenStreetMap contributors.

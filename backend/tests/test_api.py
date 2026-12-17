@@ -445,3 +445,110 @@ def test_map_forecast_for_a_view():
     assert len(la) * len(lo) <= 360 and la[-1] >= 60 and lo[0] <= -20
     d = client.get('/v1/map/forecast?hours=12&south=41.1&west=1.6&north=41.9&east=2.6').json()
     assert d['lats'][0] <= 41.1 and d['lons'][-1] >= 2.6 and len(d['fields']['wind'][0]) == len(d['lats']) * len(d['lons'])
+
+
+@pytest.fixture
+def app_builds(monkeypatch, tmp_path):
+    import dataclasses
+    monkeypatch.setattr(api, 'settings', dataclasses.replace(api.settings, app_dir=str(tmp_path), app_token='pub-secret'))
+    return tmp_path
+
+
+def test_app_publish_requires_token(monkeypatch, tmp_path):
+    import dataclasses
+    monkeypatch.setattr(api, 'settings', dataclasses.replace(api.settings, app_dir=str(tmp_path), app_token=None))
+    assert client.put('/v1/app/publish?platform=android&versionName=0.16.0&versionCode=16', content=b'apk').status_code == 403
+
+    monkeypatch.setattr(api, 'settings', dataclasses.replace(api.settings, app_dir=str(tmp_path), app_token='pub-secret'))
+    assert client.put('/v1/app/publish?platform=android&versionName=0.16.0&versionCode=16', content=b'apk').status_code == 401
+    assert client.put('/v1/app/publish?platform=android&versionName=0.16.0&versionCode=16',
+                      headers={'Authorization': 'Bearer wrong'}, content=b'apk').status_code == 401
+
+
+def test_app_latest_and_download_404_when_empty(app_builds):
+    r = client.get('/app/latest?platform=android')
+    assert r.status_code == 404 and r.json() == {'ok': False}
+    r_bad = client.get('/app/latest?platform=ios')
+    assert r_bad.status_code == 404 and r_bad.json() == {'ok': False}
+    assert client.get('/app/oratge-android.apk').status_code == 404
+
+
+def test_app_publish_latest_and_download(app_builds):
+    import hashlib
+    payload = b'PK\x03\x04' + b'oratge-apk-bytes-' * 256
+    digest = hashlib.sha256(payload).hexdigest()
+    r = client.put(
+        '/v1/app/publish?platform=android&versionName=0.16.0&versionCode=16&notes=Bug+fixes',
+        headers={'Authorization': 'Bearer pub-secret'},
+        content=payload,
+    )
+    assert r.status_code == 200, r.text
+    pub = r.json()
+    assert pub['ok'] and pub['sha256'] == digest and pub['size'] == len(payload)
+
+    # Public GET /app/latest and /app/oratge-android.apk require no auth.
+    lat = client.get('/app/latest?platform=android')
+    assert lat.status_code == 200
+    d = lat.json()
+    assert d['ok'] is True and d['platform'] == 'android' and d['version'] == '0.16.0' and d['code'] == 16
+    assert d['url'] == '/app/oratge-android.apk' and d['file'] == 'Oratge-Android-0.16.0.apk'
+    assert d['notes'] == 'Bug fixes' and d['size'] == len(payload) and d['built']
+
+    dl = client.get('/app/oratge-android.apk')
+    assert dl.status_code == 200
+    assert dl.headers['content-type'] == 'application/vnd.android.package-archive'
+    assert dl.headers['content-disposition'] == 'attachment; filename="Oratge-Android-0.16.0.apk"'
+    assert dl.content == payload and hashlib.sha256(dl.content).hexdigest() == digest
+
+    meta = client.get('/app/oratge-android.json')
+    assert meta.status_code == 200
+    mj = meta.json()
+    assert mj['versionName'] == '0.16.0' and mj['versionCode'] == 16 and mj['sha256'] == digest and mj['notes'] == 'Bug fixes'
+
+    # macOS DMG publish & headers
+    dmg = b'DMG' * 1024
+    rmac = client.put(
+        '/v1/app/publish?platform=macos&versionName=0.16.0&versionCode=16',
+        headers={'Authorization': 'Bearer pub-secret'},
+        content=dmg,
+    )
+    assert rmac.status_code == 200
+    dl_mac = client.get('/app/oratge-macos.dmg')
+    assert dl_mac.status_code == 200
+    assert dl_mac.headers['content-type'] == 'application/x-apple-diskimage'
+    assert dl_mac.headers['content-disposition'] == 'attachment; filename="Oratge-macOS-0.16.0.dmg"'
+    assert dl_mac.content == dmg
+
+
+def test_app_publish_validation(app_builds, monkeypatch):
+    h = {'Authorization': 'Bearer pub-secret'}
+    for bad_q in [
+        'platform=ios&versionName=0.16.0&versionCode=16',
+        'platform=android&versionName=1&versionCode=16',
+        'platform=android&versionName=0.16.0-rc1&versionCode=16',
+        'platform=android&versionName=abc&versionCode=16',
+        'platform=android&versionName=1.2.3.4.5&versionCode=16',
+        'platform=android&versionName=0.16.0&versionCode=0',
+        'platform=android&versionName=0.16.0&versionCode=-1',
+        'platform=android&versionName=0.16.0&versionCode=abc',
+    ]:
+        resp = client.put(f'/v1/app/publish?{bad_q}', headers=h, content=b'data')
+        assert 400 <= resp.status_code < 500, (bad_q, resp.status_code)
+
+    assert client.put('/v1/app/publish?platform=android&versionName=0.16.0&versionCode=16', headers=h, content=b'').status_code == 400
+
+    monkeypatch.setattr(api, 'APP_MAX_BYTES', 16)
+    big = client.put('/v1/app/publish?platform=android&versionName=0.16.0&versionCode=16', headers=h, content=b'x' * 32)
+    assert big.status_code == 413
+    assert list(app_builds.iterdir()) == []
+
+
+def test_app_download_rejects_traversal(app_builds):
+    for p in [
+        '/app/..%2Fetc%2Fpasswd',
+        '/app/../../etc/passwd',
+        '/app/oratge-android.apk/..',
+        '/app/other.apk',
+        '/app/.hidden',
+    ]:
+        assert client.get(p).status_code == 404, p
