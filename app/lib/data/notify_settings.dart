@@ -7,6 +7,7 @@ class NotifySettings {
     this.changes = false,
     this.morning = false,
     this.morningHour = 7,
+    this.updates = true,
     this.quiet = true,
     this.quietFrom = 22,
     this.quietTo = 7,
@@ -28,6 +29,9 @@ class NotifySettings {
   bool morning;
   int morningHour;
 
+  /// App update available notifications (not subject to quiet hours or daily cap).
+  bool updates;
+
   /// Quiet hours: nothing is shown; items wait until the quiet time ends (if still current).
   bool quiet;
   int quietFrom, quietTo;
@@ -47,7 +51,7 @@ class NotifySettings {
   }
 
   /// Anything at all that could notify.
-  bool get any => on && (sports.values.any((s) => s.on) || warnings != 'off' || morning);
+  bool get any => on && (sports.values.any((s) => s.on) || warnings != 'off' || morning || updates);
 
   factory NotifySettings.fromJson(Object? raw) {
     if (raw is! Map) return NotifySettings();
@@ -68,6 +72,7 @@ class NotifySettings {
       changes: j['changes'] == true,
       morning: j['morning'] == true,
       morningHour: i('morningHour', 7),
+      updates: j['updates'] != false,
       quiet: j['quiet'] != false,
       quietFrom: i('quietFrom', 22),
       quietTo: i('quietTo', 7),
@@ -82,6 +87,7 @@ class NotifySettings {
     'changes': changes,
     'morning': morning,
     'morningHour': morningHour,
+    'updates': updates,
     'quiet': quiet,
     'quietFrom': quietFrom,
     'quietTo': quietTo,
@@ -102,6 +108,7 @@ class NotifySettings {
             : 'red'} warnings',
       if (changes) 'changes',
       if (morning) 'morning summary',
+      if (updates) 'app updates',
     ];
     return parts.isEmpty ? 'Nothing selected' : parts.join(' · ');
   }

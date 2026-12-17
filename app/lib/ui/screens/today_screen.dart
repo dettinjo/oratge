@@ -9,6 +9,7 @@ import '../components/blocks.dart';
 import '../components/location_sheet.dart';
 import '../components/rows_cards.dart';
 import '../components/sheets.dart';
+import '../components/update_banner.dart';
 import 'common.dart';
 import 'metric_detail.dart';
 import 'activities_module.dart';
@@ -90,6 +91,7 @@ class TodayScreen extends StatelessWidget {
             ],
           ),
           children: [
+            const UpdateBanner(),
             ModuleGrid(layout: layout, builder: (context, def, size) => _module(context, app, def.id, size, d, h)),
             OgDataSources(d.sources),
           ],

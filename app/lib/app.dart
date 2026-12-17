@@ -3,7 +3,9 @@ import 'package:go_router/go_router.dart';
 
 import 'data/alerts.dart';
 import 'data/profile.dart';
+import 'data/update.dart';
 import 'theme/oratge_tokens.dart';
+import 'ui/components/update_banner.dart';
 import 'ui/screens/activity_edit_screen.dart';
 import 'ui/screens/browse_screens.dart';
 import 'ui/screens/route_screen.dart';
@@ -117,7 +119,19 @@ class _OratgeAppState extends State<OratgeApp> {
   @override
   void initState() {
     super.initState();
-    AlertService.onOpen = (route) => _router.go(route); // tapping a notification opens its screen
+    AlertService.onOpen = (route) {
+      if (route == updateNotificationPayload) {
+        _router.go('/profile');
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final ctx = _router.routerDelegate.navigatorKey.currentContext;
+          if (ctx != null && ctx.mounted) {
+            showUpdateSheet(ctx, widget.state.updates);
+          }
+        });
+      } else {
+        _router.go(route); // tapping a notification opens its screen
+      }
+    };
   }
 
   @override

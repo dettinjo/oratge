@@ -8,6 +8,7 @@ class Settings:
     meteocat_key: str | None = field(default_factory=lambda: os.environ.get('METEOCAT_API_KEY') or None)
     app_token: str | None = field(default_factory=lambda: os.environ.get('ORATGE_TOKEN') or None)
     db_path: str = field(default_factory=lambda: os.environ.get('ORATGE_DB', 'oratge.db'))
+    app_dir: str = field(default_factory=lambda: os.environ.get('ORATGE_APP_DIR', '/data/app'))
     tz: str = 'Europe/Madrid'
     # Free-plan monthly quotas (HA-integration defaults; verify with /quotes/v1/consum-actual).
     quota: dict = field(default_factory=lambda: {

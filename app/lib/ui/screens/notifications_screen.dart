@@ -165,6 +165,10 @@ class NotificationsScreen extends StatelessWidget {
                         save();
                       }),
                     ),
+                  toggle('App updates', 'Notify once when a new version of Oratge is available', cfg.updates, (v) {
+                    cfg.updates = v;
+                    save();
+                  }, enabled: on),
                 ],
               ),
             ),
