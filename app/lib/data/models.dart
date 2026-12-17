@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 // App <-> backend data contract. Sample data in assets/sample is generated with the same shapes
 // (tool/gen_sample.py); the backend's /v1 endpoints return them too.
 
@@ -365,6 +366,16 @@ class HourlyData {
   /// Measured today by the nearest station, per hour.
   final Map<String, Map<DateTime, double>> observed;
   final String sources;
+
+  /// "Today" in the detail views: a few hours of context, then the next [hours] (crosses midnight).
+  (int, int) upcomingRange({int pastHours = 3, int hours = 24, DateTime? now}) {
+    if (times.isEmpty) return (0, 0);
+    final n = now ?? DateTime.now();
+    final from = DateTime(n.year, n.month, n.day, n.hour).subtract(Duration(hours: pastHours));
+    var a = times.indexWhere((t) => !t.isBefore(from));
+    if (a < 0) a = times.length;
+    return (a, math.min(times.length, a + pastHours + hours));
+  }
 
   /// Index range of a calendar day in [times].
   (int, int) dayRange(int day) {

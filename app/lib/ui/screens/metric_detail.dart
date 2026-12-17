@@ -67,7 +67,7 @@ extension MetricInfo on Metric {
         Metric.temp => 'Air temperature 2 m above the ground. The dots on today’s chart are what the nearest Meteocat station measured.',
         Metric.feels => 'How warm or cold it feels, combining temperature with wind (cooling) and humidity (heat). Dress for this number.',
         Metric.wind => 'Average wind 10 m above the ground; the band shows gusts, the short bursts above the average. Arrows point where the wind blows to.',
-        Metric.rain => 'Bars: rain expected in each hour (mm). Line: the chance that it rains at all in that hour.',
+        Metric.rain => 'Bars: the chance that it rains in that hour (same as on Today). Numbers above the bars: the expected amount in mm.',
         Metric.uv => 'UV index: 0–2 low, 3–5 moderate, 6–7 high, 8–10 very high, 11+ extreme. From 3, use sun protection; from 6, seek shade at midday.',
         Metric.humidity => 'Relative humidity: how close the air is to saturation. The dew point (line in the readout) says how muggy it feels: above 16° feels humid, above 20° oppressive.',
         Metric.pressure => 'Sea-level pressure. A fall of more than 1 hPa per 3 hours often means a front or a storm is coming; rising pressure usually brings settled weather.',
@@ -139,17 +139,20 @@ class _MetricDetailState extends State<MetricDetail> {
   Widget _body(BuildContext context, HourlyData d, Units u) {
     final c = context.og;
     final m = _m;
-    final (a, b) = d.dayRange(_day);
+    // Today = the next 24 h (plus 3 h of context), like the overview; other days = the calendar day.
+    final (a, b) = _day == 0 ? d.upcomingRange() : d.dayRange(_day);
     final vals = (d.series[m.key] ?? const <double?>[]).sublist(a, b);
     final times = d.times.sublist(a, b);
     final day = _day < d.days.length ? d.days[_day] : const <String, dynamic>{};
     final now = DateTime.now();
-    final nowIdx = _day == 0 ? times.indexWhere((t) => t.hour == now.hour) : -1;
+    final nowIdx = _day == 0
+        ? times.indexWhere((t) => t.year == now.year && t.month == now.month && t.day == now.day && t.hour == now.hour)
+        : -1;
     final observed = _day == 0 ? (d.observed[m.key] ?? const {}) : const <DateTime, double>{};
     final present = [for (final v in vals) ?v];
 
     // Headline: today = now; other days = the day's characteristic value.
-    final (String big, String small) = _headline(m, u, vals, nowIdx, day, observed, d);
+    final (String big, String small) = _headline(m, u, vals, nowIdx, day, observed, d, a, b);
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
@@ -273,7 +276,8 @@ class _MetricDetailState extends State<MetricDetail> {
     ]);
   }
 
-  (String, String) _headline(Metric m, Units u, List<double?> vals, int nowIdx, Json day, Map<DateTime, double> obs, HourlyData d) {
+  (String, String) _headline(Metric m, Units u, List<double?> vals, int nowIdx, Json day, Map<DateTime, double> obs, HourlyData d,
+      int a, int b) {
     final present = [for (final v in vals) ?v];
     if (present.isEmpty) return ('—', '');
     if (nowIdx >= 0 && vals[nowIdx] != null) {
@@ -281,17 +285,22 @@ class _MetricDetailState extends State<MetricDetail> {
       final measured = obs[DateTime(now.year, now.month, now.day, now.hour)] ?? (obs.isEmpty ? null : obs.values.last);
       final v = (m != Metric.rain && measured != null) ? measured : vals[nowIdx]!;
       final src = (m != Metric.rain && measured != null) ? 'measured now' : 'forecast now';
+      if (m == Metric.rain) {
+        // Same headline as the Today tile: the chance; the amount goes underneath.
+        final chance = (d.series['pprob']?[a + nowIdx] ?? 0).round();
+        final next = [for (final x in vals.sublist(nowIdx)) ?x].fold<double>(0, (s, x) => s + x);
+        return ('$chance %', 'chance this hour · ${m.fmt(vals[nowIdx]!, u)} now · ${m.fmt(next, u)} in the next 24 h');
+      }
       final extra = switch (m) {
         Metric.uv => ' · ${uvWord(v)}',
-        Metric.wind => ' · gusts ${m.fmt(d.series['gust']?[d.dayRange(0).$1 + nowIdx], u)}',
-        Metric.rain => ' · ${(d.series['pprob']?[d.dayRange(0).$1 + nowIdx] ?? 0).round()} % chance this hour',
+        Metric.wind => ' · gusts ${m.fmt(d.series['gust']?[a + nowIdx], u)}',
         _ => '',
       };
       return (m.fmt(v, u), '$src$extra');
     }
     final hi = present.reduce(math.max), lo = present.reduce(math.min);
     return switch (m) {
-      Metric.rain => (m.fmt(present.fold<double>(0, (a, b) => a + b), u), 'total for the day · up to ${day['pprob'] ?? '—'} % chance'),
+      Metric.rain => ('${day['pprob'] ?? '—'} %', 'highest chance of the day · ${m.fmt(present.fold<double>(0, (a, b) => a + b), u)} in total'),
       Metric.temp || Metric.feels => ('${m.fmt(hi, u)} / ${m.fmt(lo, u)}', 'high / low'),
       Metric.uv => (m.fmt(hi, u), 'max · ${uvWord(hi)}'),
       Metric.wind => (m.fmt(hi, u), 'strongest average · gusts up to ${m.fmt(d.days.isEmpty ? null : (day['gustMax'] as num?)?.toDouble(), u)}'),
@@ -442,7 +451,10 @@ class _MetricChartPainter extends CustomPainter {
     ];
     var lo = shown.isEmpty ? 0.0 : shown.reduce(math.min), hi = shown.isEmpty ? 1.0 : shown.reduce(math.max);
     if (metric == Metric.rain || metric == Metric.uv || metric == Metric.wind || metric == Metric.cloud) lo = 0;
-    if (metric == Metric.rain) hi = math.max(hi, 2);
+    if (metric == Metric.rain) {
+      lo = 0;
+      hi = 100;   // the bars show the chance; mm are labels
+    }
     if (metric == Metric.uv) hi = math.max(hi, 6);
     if (metric == Metric.humidity || metric == Metric.cloud) {
       lo = 0;
@@ -462,7 +474,7 @@ class _MetricChartPainter extends CustomPainter {
       final v = lo + (hi - lo) * k / 2;
       final gy = yShown(v);
       canvas.drawLine(Offset(left, gy), Offset(size.width - 8, gy), grid);
-      ogText(canvas, v.toStringAsFixed(metric == Metric.rain && hi < 5 ? 1 : 0), left - 6, gy + 4, color: c.text3, size: 10, align: 1);
+      ogText(canvas, metric == Metric.rain ? '${v.round()}%' : v.toStringAsFixed(0), left - 6, gy + 4, color: c.text3, size: 10, align: 1);
     }
     // x labels every 6 h.
     for (var i = 0; i < n; i++) {
@@ -482,25 +494,18 @@ class _MetricChartPainter extends CustomPainter {
       ogText(canvas, 'now', x(nowIdx), top - 8, color: c.text2, size: 10, align: 0.5);
     }
     if (metric == Metric.rain) {
+      // Bars = chance (0–100 %, like the Today tile); the amount (mm) is written above each wet hour.
       final bw = w / n * 0.7;
+      double yc(double p) => bottom - p / 100 * (bottom - top);
       for (var i = 0; i < n; i++) {
-        final v = values[i];
-        if (v == null || v <= 0) continue;
-        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x(i) - bw / 2, y(v), x(i) + bw / 2, bottom), const Radius.circular(2)),
-            Paint()..color = col.withValues(alpha: selected == i ? 1 : 0.75));
-      }
-      // Chance line on its own 0–100 scale.
-      if (chance != null) {
-        final p = Path();
-        var started = false;
-        for (var i = 0; i < n; i++) {
-          final v = chance![i];
-          if (v == null) continue;
-          final py = bottom - v / 100 * (bottom - top);
-          started ? p.lineTo(x(i), py) : p.moveTo(x(i), py);
-          started = true;
+        final p = chance?[i];
+        if (p == null || p <= 0) continue;
+        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x(i) - bw / 2, yc(p), x(i) + bw / 2, bottom), const Radius.circular(2)),
+            Paint()..color = col.withValues(alpha: selected == i ? 1 : (0.35 + 0.5 * p / 100)));
+        final mm = values[i];
+        if (mm != null && mm >= 0.1 && (n <= 30 || i % 2 == 0)) {
+          ogText(canvas, metric.fmt(mm, units, withUnit: false), x(i), math.max(top + 9, yc(p) - 3), color: c.text2, size: 9, align: 0.5);
         }
-        canvas.drawPath(p, Paint()..color = c.text2..style = PaintingStyle.stroke..strokeWidth = 1.5);
       }
     } else {
       // Gust band.
