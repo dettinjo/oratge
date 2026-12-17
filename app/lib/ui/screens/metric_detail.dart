@@ -67,7 +67,7 @@ extension MetricInfo on Metric {
         Metric.temp => 'Air temperature 2 m above the ground. The dots on today’s chart are what the nearest Meteocat station measured.',
         Metric.feels => 'How warm or cold it feels, combining temperature with wind (cooling) and humidity (heat). Dress for this number.',
         Metric.wind => 'Average wind 10 m above the ground; the band shows gusts, the short bursts above the average. Arrows point where the wind blows to.',
-        Metric.rain => 'Bars: the chance that it rains in that hour (same as on Today). Numbers above the bars: the expected amount in mm.',
+        Metric.rain => 'Light bars: the chance that it rains in that hour (left scale, same as on Today). Dark bars: the expected amount (right scale, mm). Touch the chart for each hour.',
         Metric.uv => 'UV index: 0–2 low, 3–5 moderate, 6–7 high, 8–10 very high, 11+ extreme. From 3, use sun protection; from 6, seek shade at midday.',
         Metric.humidity => 'Relative humidity: how close the air is to saturation. The dew point (line in the readout) says how muggy it feels: above 16° feels humid, above 20° oppressive.',
         Metric.pressure => 'Sea-level pressure. A fall of more than 1 hPa per 3 hours often means a front or a storm is coming; rising pressure usually brings settled weather.',
@@ -199,7 +199,7 @@ class _MetricDetailState extends State<MetricDetail> {
             count: vals.length,
             indexAt: (dx, w) {
               if (vals.isEmpty) return null;
-              final i = ((dx - _MetricChartPainter.left) / (w - _MetricChartPainter.left - 8) * vals.length).floor();
+              final i = ((dx - _MetricChartPainter.left) / (w - _MetricChartPainter.left - (m == Metric.rain ? 34 : 8)) * vals.length).floor();
               return i.clamp(0, vals.length - 1);
             },
             chart: (sel) => SizedBox(
@@ -244,7 +244,7 @@ class _MetricDetailState extends State<MetricDetail> {
           ),
         ),
       const OgSectionLabel('Summary'),
-      Text(_summary(m, u, vals, times, day, observed, d.observedStation),
+      Text(_summary(m, u, vals, times, day, observed, d.observedStation, nowIdx),
           style: OgText.verdictSummary.copyWith(color: c.text)),
       const OgSectionLabel('7 days'),
       OgCard(
@@ -308,10 +308,16 @@ class _MetricDetailState extends State<MetricDetail> {
     };
   }
 
-  String _summary(Metric m, Units u, List<double?> vals, List<DateTime> times, Json day, Map<DateTime, double> obs, String? station) {
-    final idx = [for (var i = 0; i < vals.length; i++) if (vals[i] != null) i];
+  String _summary(Metric m, Units u, List<double?> vals, List<DateTime> times, Json day, Map<DateTime, double> obs, String? station,
+      [int nowIdx = -1]) {
+    // Today's window starts 3 h back for context; the summary is about what is still to come.
+    final idx = [for (var i = math.max(0, nowIdx); i < vals.length; i++) if (vals[i] != null) i];
     if (idx.isEmpty) return 'No forecast for this day.';
-    String at(int i) => '${times[i].hour.toString().padLeft(2, '0')}:00';
+    final today = nowIdx >= 0 ? times[nowIdx] : null;
+    String at(int i) {
+      final hhmm = '${times[i].hour.toString().padLeft(2, '0')}:00';
+      return today != null && times[i].day != today.day ? '$hhmm tomorrow' : hhmm;
+    }
     final hiI = idx.reduce((a, b) => vals[a]! >= vals[b]! ? a : b);
     final loI = idx.reduce((a, b) => vals[a]! <= vals[b]! ? a : b);
     final measured = obs.isEmpty || station == null
@@ -322,8 +328,8 @@ class _MetricDetailState extends State<MetricDetail> {
         final wet = [for (final i in idx) if (vals[i]! >= 0.1) i];
         if (wet.isEmpty) return 'Dry: no rain expected.$measured';
         final total = wet.fold<double>(0, (a, i) => a + vals[i]!);
-        return 'Rain from ${at(wet.first)} to ${at(wet.last)}, ${m.fmt(total, u)} in total, heaviest around ${at(hiI)} '
-            '(${m.fmt(vals[hiI], u)}).$measured';
+        final span = wet.first == nowIdx ? 'Raining now until ${at(wet.last)}' : 'Rain from ${at(wet.first)} to ${at(wet.last)}';
+        return '$span, ${m.fmt(total, u)} in total, heaviest around ${at(hiI)} (${m.fmt(vals[hiI], u)}).$measured';
       case Metric.uv:
         final prot = [for (final i in idx) if (vals[i]! >= 3) i];
         return prot.isEmpty
@@ -443,8 +449,8 @@ class _MetricChartPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final n = values.length;
     if (n == 0) return;
-    final top = metric == Metric.wind ? 22.0 : 10.0, bottom = size.height - 20;
-    final w = size.width - left - 8;
+    final top = (metric == Metric.wind || metric == Metric.rain) ? 22.0 : 10.0, bottom = size.height - 20;
+    final w = size.width - left - (metric == Metric.rain ? 34 : 8);
     double x(int i) => left + (i + 0.5) / n * w;
     final shown = [
       for (final v in [...values, ...?gust, ...observed.values]) if (v != null) metric.show(v, units),
@@ -494,18 +500,37 @@ class _MetricChartPainter extends CustomPainter {
       ogText(canvas, 'now', x(nowIdx), top - 8, color: c.text2, size: 10, align: 0.5);
     }
     if (metric == Metric.rain) {
-      // Bars = chance (0–100 %, like the Today tile); the amount (mm) is written above each wet hour.
-      final bw = w / n * 0.7;
+      // Light wide bars = chance (left axis, 0–100 %, like the Today tile); dark narrow bars = amount (right axis, mm).
+      // Only the wettest hour gets a number; touch the chart for every hour.
+      final bw = w / n * 0.78;
       double yc(double p) => bottom - p / 100 * (bottom - top);
+      final mmVals = [for (final v in values) ?v];
+      final mmPeak = mmVals.isEmpty ? 0.0 : mmVals.reduce(math.max) * 1.1;
+      final mmMax = [2.0, 4.0, 6.0, 8.0, 10.0, 16.0, 20.0, 30.0, 40.0, 60.0, 100.0]
+          .firstWhere((v) => v >= mmPeak, orElse: () => (mmPeak / 20).ceil() * 20.0);   // clean steps for the right axis
+      double ym(double v) => bottom - v / mmMax * (bottom - top);
+      // right axis (mm)
+      for (var k = 1; k <= 2; k++) {
+        final v = mmMax * k / 2;
+        ogText(canvas, '${v.toStringAsFixed(v == v.roundToDouble() ? 0 : 1)} mm', size.width - 6, yShown(lo + (hi - lo) * k / 2) + 4,
+            color: c.text3, size: 9, align: 1);
+      }
+      var peak = -1;
       for (var i = 0; i < n; i++) {
         final p = chance?[i];
-        if (p == null || p <= 0) continue;
-        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x(i) - bw / 2, yc(p), x(i) + bw / 2, bottom), const Radius.circular(2)),
-            Paint()..color = col.withValues(alpha: selected == i ? 1 : (0.35 + 0.5 * p / 100)));
-        final mm = values[i];
-        if (mm != null && mm >= 0.1 && (n <= 30 || i % 2 == 0)) {
-          ogText(canvas, metric.fmt(mm, units, withUnit: false), x(i), math.max(top + 9, yc(p) - 3), color: c.text2, size: 9, align: 0.5);
+        if (p != null && p > 0) {
+          canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x(i) - bw / 2, yc(p), x(i) + bw / 2, bottom), const Radius.circular(2)),
+              Paint()..color = col.withValues(alpha: selected == i ? 0.45 : 0.22));
         }
+        final mm = values[i];
+        if (mm != null && mm >= 0.05) {
+          canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x(i) - bw * 0.28, ym(mm), x(i) + bw * 0.28, bottom), const Radius.circular(2)),
+              Paint()..color = col.withValues(alpha: selected == i ? 1 : 0.9));
+          if (peak < 0 || mm > values[peak]!) peak = i;
+        }
+      }
+      if (peak >= 0 && values[peak]! >= 0.5) {
+        ogText(canvas, metric.fmt(values[peak], units), x(peak), ym(values[peak]!) - 4, color: c.text, size: 10, align: 0.5);
       }
     } else {
       // Gust band.
